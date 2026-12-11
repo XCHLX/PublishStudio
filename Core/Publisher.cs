@@ -24,9 +24,11 @@ public static class Publisher
     /// <param name="project">要编译的项目。</param>
     /// <param name="log">日志回调，流水线每一步都会往里写。</param>
     /// <param name="ct">取消令牌，用户点「停止」时中止并杀掉子进程。</param>
+    /// <param name="progress">进度回调（0~1），给任务栏进度条用；不关心可以传 null。</param>
     /// <returns>全部步骤成功返回 true；任一步失败或取消返回 false。</returns>
-    public static Task<bool> BuildAsync(Project project, Action<string> log, CancellationToken ct)
-        => RunAsync(project, pack: false, settings: null, log, ct);
+    public static Task<bool> BuildAsync(
+        Project project, Action<string> log, CancellationToken ct, Action<double>? progress = null)
+        => RunAsync(project, pack: false, settings: null, log, ct, progress);
 
     /// <summary>
     /// 发布：编译 → 压缩 → 后置命令 → 上传 OSS → 回调内务府登记发布记录。
@@ -36,10 +38,12 @@ public static class Publisher
     /// <param name="settings">全局发布配置（接口地址、OSS 凭据、登录账号、保留天数）。</param>
     /// <param name="log">日志回调，流水线每一步都会往里写。</param>
     /// <param name="ct">取消令牌，用户点「停止」时中止并杀掉子进程。</param>
+    /// <param name="progress">进度回调（0~1），给任务栏进度条用；不关心可以传 null。</param>
     /// <returns>全部步骤成功返回 true；任一步失败或取消返回 false。</returns>
     public static Task<bool> ReleaseAsync(
-        Project project, PublishSettings settings, Action<string> log, CancellationToken ct)
-        => RunAsync(project, pack: true, settings, log, ct);
+        Project project, PublishSettings settings, Action<string> log, CancellationToken ct,
+        Action<double>? progress = null)
+        => RunAsync(project, pack: true, settings, log, ct, progress);
 
     /// <summary>
     /// 编译与发布共用的流水线本体，按 <paramref name="pack"/> 决定走到哪一步（发布才压缩、上传、回调、清理）。
@@ -50,10 +54,16 @@ public static class Publisher
     /// <param name="settings">发布配置；只编译时可为 null。</param>
     /// <param name="log">日志回调。</param>
     /// <param name="ct">取消令牌。</param>
+    /// <param name="progress">进度回调（0~1），任务栏进度条用。</param>
     /// <returns>成功返回 true；失败、取消或配置不全返回 false。</returns>
     private static async Task<bool> RunAsync(
-        Project project, bool pack, PublishSettings? settings, Action<string> log, CancellationToken ct)
+        Project project, bool pack, PublishSettings? settings, Action<string> log, CancellationToken ct,
+        Action<double>? progress)
     {
+        // 任务栏进度用：只在几个大阶段完成时上报，值也只是「大概走到哪了」，
+        // 编译那一步可能占整条流水线的大头，所以它不是精确百分比。
+        void Report(double value) => progress?.Invoke(value);
+
         var workDir = AppStore.ResolveFolder(project.Path);
         if (string.IsNullOrWhiteSpace(workDir) || !Directory.Exists(workDir))
         {
@@ -101,6 +111,7 @@ public static class Publisher
             // ---------- 1. 定产物目录 ----------
             var outputDir = ResolveOutputDir(project, workDir, folderName, stamp, log);
             if (outputDir is null) return false;
+            Report(0.08);
 
             // ---------- 2. 跑构建命令 ----------
             var commandLine = ResolveBuildCommand(project, workDir, outputDir, log);
@@ -135,6 +146,7 @@ public static class Publisher
                 return false;
             }
             log("[完成] 构建命令执行成功");
+            Report(pack ? 0.7 : 0.9);
 
             // ---------- 3. 产物目录校验 ----------
             // Node.js 的产物位置由项目自己的构建脚本决定（vite 就是 dist），填了别的目录它也不会往那写，
@@ -171,10 +183,12 @@ public static class Publisher
                 log("[错误] 没有生成压缩包，产物目录是空的。请检查构建命令有没有真的产出文件、以及「产物目录」填得对不对。");
                 return false;
             }
+            Report(pack ? 0.8 : 0.95);
 
             // ---------- 6. 后置命令 ----------
             // 后置命令也可能调 npm / node，同样给同一份 PATH，保证版本一致。
             if (!await RunPostCommandsAsync(project, workDir, outputDir, log, ct, nodePath).ConfigureAwait(false)) return false;
+            if (pack) Report(0.85);
 
             // ---------- 7. 上传 OSS + 回调内务府（只有发布才走） ----------
             if (pack && zipPath is not null && settings is not null && api is not null && release is not null)
@@ -193,6 +207,7 @@ public static class Publisher
             var finalTarget = zipPath is not null ? System.IO.Path.GetDirectoryName(zipPath)! : outputDir;
             log(pack ? "[完成] 发布结束" : "[完成] 编译结束");
             log($"产物位置: {finalTarget}");
+            Report(1);
 
             if (!ct.IsCancellationRequested && pack == false) AppStore.OpenPath(finalTarget);
             return true;

@@ -58,6 +58,9 @@ public partial class SettingsDialog : Window
         DoubleClickBox.SelectedItem = DoubleClickActions.All.Contains(Result.DoubleClickAction)
             ? Result.DoubleClickAction
             : DoubleClickActions.Run;
+
+        // 老配置文件里没有这个字段，反序列化后是默认值 true，勾选框照样是勾上的
+        SoundBox.IsChecked = Result.PlaySoundOnFinish;
     }
 
     /// <summary>保存：把表单值写回 <see cref="Result"/>，然后关闭对话框（事件处理器）。</summary>
@@ -82,6 +85,7 @@ public partial class SettingsDialog : Window
         Result.OssSecret = Read(OssSecretBox, OssSecretPlainBox).Trim();
         Result.KeepBuildDays = (KeepDaysBox.SelectedItem as KeepDayItem)?.Days ?? PublishSettings.DefaultKeepDays;
         Result.DoubleClickAction = DoubleClickBox.SelectedItem as string ?? DoubleClickActions.Run;
+        Result.PlaySoundOnFinish = SoundBox.IsChecked == true;
     }
 
     /// <summary>

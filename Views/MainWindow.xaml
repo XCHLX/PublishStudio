@@ -5,6 +5,11 @@
         WindowStartupLocation="CenterScreen" FontFamily="Microsoft YaHei UI" Background="White"
         PreviewKeyDown="Window_PreviewKeyDown">
 
+    <!-- 任务栏进度条：跑编译 / 发布时显示整体进度，失败留红色，全部结束自动清掉 -->
+    <Window.TaskbarItemInfo>
+        <TaskbarItemInfo />
+    </Window.TaskbarItemInfo>
+
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="30" />
@@ -160,16 +165,6 @@
                             </GridViewColumn.CellTemplate>
                         </GridViewColumn>
                         <GridViewColumn x:Name="TypeColumn" Header="类型" Width="80" DisplayMemberBinding="{Binding Type}" />
-
-                        <!-- 空白占位列：吃掉前两列贴内容之后剩下的宽度，表头才不会在右边断掉。
-                             必须给一个空模板，否则 GridView 会把整行对象（PublishStudio.Models.Project）画出来 -->
-                        <GridViewColumn x:Name="FillerColumn" Width="0">
-                            <GridViewColumn.CellTemplate>
-                                <DataTemplate>
-                                    <Border />
-                                </DataTemplate>
-                            </GridViewColumn.CellTemplate>
-                        </GridViewColumn>
                     </GridView>
                 </ListView.View>
 
@@ -181,6 +176,7 @@
 
                         <Separator />
                         <MenuItem Header="git pull" Click="MenuGitPull_Click" />
+                        <MenuItem x:Name="MenuVsItem" Header="用 Visual Studio 打开" Click="MenuVs_Click" />
                         <MenuItem Header="用 VS Code 打开" Click="MenuVsCode_Click" />
                         <MenuItem Header="打开目录" Click="MenuOpenFolder_Click" />
                         <MenuItem Header="复制目录路径" Click="MenuCopyPath_Click" />

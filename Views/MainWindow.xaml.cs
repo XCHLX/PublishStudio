@@ -1,12 +1,14 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shell;
 using PublishStudio.Core;
 using PublishStudio.Models;
 
@@ -433,21 +435,8 @@ public partial class MainWindow : Window
         _store.SaveSettings();
     }
 
-    /// <summary>
-    /// 宽度固定的五列：「分组」88 + 「类型」80 + 「发布环境」90 + 「状态」104 + 「上次发布时间」130。
-    /// </summary>
-    private const double FixedColumnWidth = 88 + 80 + 90 + 104 + 130;
-
     /// <summary>单元格左右各 10 的内边距（<c>ListViewItem.Padding</c>），量文本时要补上。</summary>
     private const double CellPadding = 20;
-
-    /// <summary>「项目名称」列宽的下限和上限，超过上限就靠省略号截断。</summary>
-    private const double NameMin = 140;
-    private const double NameMax = 320;
-
-    /// <summary>「发布名称」列宽的下限和上限（中文名偏长，上限给宽一些）。</summary>
-    private const double ReleaseMin = 140;
-    private const double ReleaseMax = 420;
 
     /// <summary>单元格字号，与 <c>ListViewItem</c> 的样式保持一致，量文本要用同一个值。</summary>
     private const double CellFontSize = 13;
@@ -482,64 +471,56 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 按内容重排「项目名称」「发布名称」两列：量出内容实际需要多宽（含表头），
-    /// 夹在上下限之间就定下来，剩下的宽度交给末尾的空白占位列，表头依旧铺到右边界。
-    ///
-    /// 为什么不用 <c>Width="Auto"</c>：GridView 的自动列没有上限，遇到超长项目名会把后面
-    /// 四列挤出可视区。这里自己量，上限之外交给省略号。
-    /// 尺寸没变时直接返回，避免 ScrollChanged 自我触发成死循环。
+    /// 按内容重排所有列：先量出每列内容（含表头）需要的宽度，再把可视宽度按这些宽度**同比例放大**
+    /// 分给每一列，加起来正好铺满，不出横向滚动条。哪列内容长，哪列就分得多。
+    /// 内容实在放不下时靠单元格里的省略号截断。
+    /// 宽度没变时不动手，避免 ScrollChanged 自我触发成死循环。
     /// </summary>
     private void AutoFitColumns()
     {
-        if (NameColumn is null || ReleaseNameColumn is null || FillerColumn is null) return;
-
         // ViewportWidth 已经扣掉了竖向滚动条，表头行用的就是它。
         // 再减 1 是取整余量：加起来刚好等于 viewport 时，个别 DPI 下会多出零点几像素而撑出滚动条。
-        var available = (_listScroll?.ViewportWidth ?? ProjectList.ActualWidth) - FixedColumnWidth - 1;
+        var available = (_listScroll?.ViewportWidth ?? ProjectList.ActualWidth) - 1;
         if (available <= 0) return;
 
         // 只量当前还在列表里的项目（搜索 / 筛选之后量的是筛完的结果）。
         var projects = ProjectList.Items.OfType<Project>().ToList();
 
-        var name = Clamp(
-            MeasureColumn(projects.Select(p => p.Name), "项目名称"),
-            NameMin, NameMax);
-
-        var release = Clamp(
-            MeasureColumn(projects.Select(p => p.ReleaseName), "发布名称"),
-            ReleaseMin, ReleaseMax);
-
-        // 可用宽度连两个下限都放不下：只能按比例硬分，文字会被截掉，但保证不横向溢出。
-        if (available <= NameMin + ReleaseMin)
+        // 列顺序必须与 XAML 里的 GridView 一致（从左到右），最后一列负责吃掉取整余数。
+        (GridViewColumn Column, string Header, IEnumerable<string?> Cells)[] columns =
         {
-            name = Math.Round(available * 0.45);
-            release = available - name;
-        }
-        else if (name + release > available)
+            (NameColumn, "项目名称", projects.Select(p => p.Name)),
+            (ReleaseNameColumn, "发布名称", projects.Select(p => p.ReleaseName)),
+            (GroupColumn, "分组", projects.Select(p => p.GroupText)),
+            (ReleaseEnvColumn, "发布环境", projects.Select(p => p.ReleaseEnvironment)),
+            (StatusColumn, "状态", projects.Select(p => p.StatusText)),
+            (LastReleaseColumn, "上次发布时间", projects.Select(p => p.LastReleaseText)),
+            (TypeColumn, "类型", projects.Select(p => p.Type)),
+        };
+
+        var needs = columns.Select(item => MeasureColumn(item.Cells, item.Header)).ToArray();
+        var totalNeed = needs.Sum();
+
+        var used = 0.0;
+        for (var i = 0; i < columns.Length; i++)
         {
-            // 内容比窗口宽：从宽的那列开始缩，缩到下限为止。
-            var overflow = name + release - available;
-            var shrinkable = Math.Min(overflow, name - NameMin);
-            name -= shrinkable;
-            release = Math.Max(ReleaseMin, available - name);
-            name = available - release;
+            // 完全没有内容（比如列表是空的）时平均分，别把宽度全给某一列。
+            var width = totalNeed <= 0
+                ? available / columns.Length
+                : available * needs[i] / totalNeed;
+
+            // 最后一列用减法收尾，保证总和正好等于 available，不会多出零点几像素撑出滚动条。
+            width = i == columns.Length - 1
+                ? Math.Max(0, Math.Floor(available - used))
+                : Math.Round(width);
+
+            used += width;
+
+            var column = columns[i].Column;
+            if (Math.Abs(column.Width - width) < 0.5) continue;
+
+            column.Width = width;
         }
-
-        name = Math.Round(name);
-        release = Math.Round(release);
-
-        // 剩下的宽度交给末尾的空白占位列，表头才能一直铺到右边界；
-        // 两列本身只按内容宽排，不会被窗口拉宽成大片空白。
-        var filler = Math.Max(0, Math.Floor(available - name - release));
-
-        // 值没变就别碰，否则会不停触发 ScrollChanged 变成死循环。
-        if (Math.Abs(NameColumn.Width - name) < 0.5
-            && Math.Abs(ReleaseNameColumn.Width - release) < 0.5
-            && Math.Abs(FillerColumn.Width - filler) < 0.5) return;
-
-        NameColumn.Width = name;
-        ReleaseNameColumn.Width = release;
-        FillerColumn.Width = filler;
     }
 
     /// <summary>
@@ -548,7 +529,7 @@ public partial class MainWindow : Window
     /// </summary>
     /// <param name="cells">这一列每个单元格的文字。</param>
     /// <param name="header">表头文字。</param>
-    /// <returns>内容实际需要的宽度（不含上下限约束）。</returns>
+    /// <returns>内容实际需要的宽度。</returns>
     private double MeasureColumn(IEnumerable<string?> cells, string header)
     {
         var dpi = VisualTreeHelper.GetDpi(ProjectList).PixelsPerDip;
@@ -582,14 +563,6 @@ public partial class MainWindow : Window
 
         return formatted.WidthIncludingTrailingWhitespace;
     }
-
-    /// <summary>把数值夹在上下限之间。</summary>
-    /// <param name="value">原始值。</param>
-    /// <param name="min">下限。</param>
-    /// <param name="max">上限。</param>
-    /// <returns>夹好的值。</returns>
-    private static double Clamp(double value, double min, double max)
-        => value < min ? min : value > max ? max : value;
 
     /// <summary>在可视树里递归找第一个 <see cref="ScrollViewer"/>，用来拿列表内容区的真实宽度。</summary>
     /// <param name="root">从哪里开始找，通常是 ListView 本身。</param>
@@ -658,7 +631,95 @@ public partial class MainWindow : Window
         _tray.RebuildMenu(projects);
     }
 
+    /// <summary>正在跑的任务各自走到哪了（项目 Id → 0~1）。</summary>
+    private readonly Dictionary<string, double> _taskProgress = new();
+
+    /// <summary>
+    /// 本轮已经跑完（成功 / 失败 / 取消都算）的任务数。和 <see cref="_taskProgress"/> 一起算总进度，
+    /// 否则并行时先跑完的那个一移出字典，进度条反而往回退。
+    /// </summary>
+    private int _finishedTasks;
+
+    /// <summary>上一轮任务里有失败的，用来把任务栏进度条留成红色（等下次任务开始才清）。</summary>
+    private bool _lastTaskFailed;
+
     private Project? Selected => ProjectList.SelectedItem as Project;
+
+    // ==================== 任务栏进度 ====================
+
+    /// <summary>
+    /// 按在跑的任务刷新任务栏进度条。
+    ///
+    /// 多个项目并行时任务栏只有一条进度条，这里用「本批总进度」：
+    /// (已跑完的任务数 + 在跑任务的进度之和) / 总任务数。跑完一个算 1，所以在跑的减少也不会往回退。
+    /// 全部跑完后清成 None（有失败则留红色 Error），不留一条绿条挂在任务栏上。
+    /// </summary>
+    private void UpdateTaskbar()
+    {
+        if (TaskbarItemInfo is null) return;
+
+        if (_taskProgress.Count > 0)
+        {
+            var total = _finishedTasks + _taskProgress.Count;
+            TaskbarItemInfo.ProgressState = TaskbarItemProgressState.Normal;
+            TaskbarItemInfo.ProgressValue = (_finishedTasks + _taskProgress.Values.Sum()) / total;
+        }
+        else if (_lastTaskFailed)
+        {
+            _finishedTasks = 0;
+            TaskbarItemInfo.ProgressState = TaskbarItemProgressState.Error;
+            TaskbarItemInfo.ProgressValue = 1;
+        }
+        else
+        {
+            _finishedTasks = 0;
+            TaskbarItemInfo.ProgressState = TaskbarItemProgressState.None;
+            TaskbarItemInfo.ProgressValue = 0;
+        }
+    }
+
+    /// <summary>任务结束提示音类型（MessageBeep 的入参，只在 wav 文件缺失时兜底用）。</summary>
+    private const uint BeepInfo = 0x00000040;
+    private const uint BeepError = 0x00000010;
+
+    /// <summary>播一声系统提示音（user32 的 MessageBeep），wav 文件缺失时的兜底。</summary>
+    /// <param name="type">提示音类型，见 <see cref="BeepInfo"/> / <see cref="BeepError"/>。</param>
+    [DllImport("user32.dll")]
+    private static extern bool MessageBeep(uint type);
+
+    /// <summary>
+    /// 提示音播放器。必须留静态实例：MediaPlayer 是异步播放的，方法里 new 出来没人引用，
+    /// 刚 Open 就被 GC 掉，结果就是「一声都听不到」。
+    /// </summary>
+    private static readonly MediaPlayer Sound = new();
+
+    /// <summary>
+    /// 任务结束时响一声：成功用 Windows 通知音，失败 / 取消用错误音。
+    /// 「设置 → 设置发布配置 → 任务结束时播放提示音」关掉就完全静默。
+    ///
+    /// 直接播 <c>%WINDIR%\Media</c> 里的 wav，而不是 <c>MessageBeep</c> ——
+    /// MessageBeep 走的是「系统声音方案」里的别名，方案设成「无声」或该别名被改成 None 时
+    /// 静默返回成功，听着就像没响。wav 只要音量没静音就一定有声音。
+    /// 文件缺失（精简版系统）才退回 MessageBeep。
+    /// </summary>
+    /// <param name="ok">任务是否成功。</param>
+    private void PlayFinishSound(bool ok)
+    {
+        if (!_store.Settings.PlaySoundOnFinish) return;
+
+        var fileName = ok ? "notify.wav" : "Windows Error.wav";
+        var path = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Media", fileName);
+
+        if (!File.Exists(path))
+        {
+            MessageBeep(ok ? BeepInfo : BeepError);
+            return;
+        }
+
+        Sound.Open(new Uri(path));
+        Sound.Play();
+    }
 
     // ==================== 任务 ====================
 
@@ -700,7 +761,20 @@ public partial class MainWindow : Window
 
         _running[project.Id] = cancellation;
         project.Status = pack ? "发布中" : "编译中";
+
+        // 新任务开始：清掉上一轮的红色，进度从 0 起
+        _lastTaskFailed = false;
+        _taskProgress[project.Id] = 0;
+
         RefreshUi();
+        UpdateTaskbar();
+
+        // 流水线在后台线程跑，进度要回 UI 线程再动任务栏
+        void OnProgress(double value) => Dispatcher.BeginInvoke(() =>
+        {
+            _taskProgress[project.Id] = value;
+            UpdateTaskbar();
+        });
 
         _ = Task.Run(async () =>
         {
@@ -708,8 +782,10 @@ public partial class MainWindow : Window
             try
             {
                 ok = pack
-                    ? await Publisher.ReleaseAsync(project, _store.Settings, logWindow.Append, cancellation.Token)
-                    : await Publisher.BuildAsync(project, logWindow.Append, cancellation.Token);
+                    ? await Publisher.ReleaseAsync(
+                        project, _store.Settings, logWindow.Append, cancellation.Token, OnProgress)
+                    : await Publisher.BuildAsync(
+                        project, logWindow.Append, cancellation.Token, OnProgress);
             }
             catch (Exception ex)
             {
@@ -737,6 +813,14 @@ public partial class MainWindow : Window
 
                 _running.Remove(project.Id);
                 cancellation.Dispose();
+
+                // 任务栏：这一项算跑完（进 finishedTasks），失败就留红色，提示音跟着结果走
+                _taskProgress.Remove(project.Id);
+                _finishedTasks++;
+                if (!ok) _lastTaskFailed = true;
+                UpdateTaskbar();
+                PlayFinishSound(ok);
+
                 RefreshUi();
 
                 // 成功时日志里没有需要看的东西，窗口自动关掉，改在右下角弹提示；
@@ -819,6 +903,22 @@ public partial class MainWindow : Window
                 _running.Remove(project.Id);
                 cancellation.Dispose();
                 RefreshUi();
+
+                // git pull 这类命令跑完也得让人知道：右下角弹提示 + 响一声（设置里可关）。
+                // 成功时日志没有值得留着看的内容，窗口自动关掉；失败 / 取消留着排查。
+                PlayFinishSound(ok);
+
+                if (ok)
+                {
+                    logWindow.Close();
+                    _tray.ShowResult($"{actionName}成功",
+                        $"「{project.Name}」{actionName}完成，用时 {logWindow.Elapsed.TotalSeconds:F0} 秒", ok: true);
+                }
+                else if (!cancelled)
+                {
+                    _tray.ShowResult($"{actionName}失败",
+                        $"「{project.Name}」{actionName}失败，点开日志窗口看原因", ok: false);
+                }
             });
         });
     }
@@ -1131,6 +1231,9 @@ public partial class MainWindow : Window
     {
         var hasSelection = Selected is not null;
         foreach (var item in ItemMenu.Items.OfType<MenuItem>()) item.IsEnabled = hasSelection;
+
+        // 「用 Visual Studio 打开」只对 Api（.NET）项目开放：Node / Custom 项目里没有 .sln 可开。
+        if (MenuVsItem is not null) MenuVsItem.IsEnabled = hasSelection && Selected?.Type == ProjectTypes.Api;
     }
 
     /// <summary>右键「发布（打包）」：走完整发布流水线（事件处理器）。</summary>
@@ -1214,13 +1317,10 @@ public partial class MainWindow : Window
         var release = await RefreshReleaseAsync(project, silent: false);
         if (release is null) return;
 
-        Notify(
-            "发布信息已更新：\n\n"
-            + $"环境：{(release.IsProduce == true ? "正式 💥" : "测试")}\n"
-            + $"名称：{release.Name}\n"
-            + $"站点：{release.IisSiteName}\n"
-            + $"服务器：{release.IpAddress}",
-            "查询发布信息");
+        // 主窗口在托盘里时不要设 Owner，否则弹出的窗口也会跟着一起被隐藏。
+        var window = new ReleaseInfoWindow(project, release);
+        if (IsVisible) window.Owner = this;
+        window.ShowDialog();
     }
 
     /// <summary>右键「git pull」：在项目目录拉一次代码（事件处理器）。</summary>
@@ -1324,6 +1424,22 @@ public partial class MainWindow : Window
     private static string BuildReleaseRecordUrl(string frontUrl, string userName, string releaseId)
         => $"{frontUrl.TrimEnd('/')}/?operate={Uri.EscapeDataString(userName)}" +
            $"&redirect=/dmtools/WebManageDetail/{releaseId}?simple=1&t={DateTime.Now.ToString("HHmmssfffffff")}";
+
+    /// <summary>
+    /// 右键「用 Visual Studio 打开」：从项目目录往上找所属的解决方案（.sln / .slnx）并打开，
+    /// 找不到就退而开 .csproj。都没有就弹托盘提示，免得用户点了一下什么都没发生（事件处理器）。
+    /// </summary>
+    /// <param name="sender">事件源（这里用不到）。</param>
+    /// <param name="e">事件参数（这里用不到）。</param>
+    private void MenuVs_Click(object sender, RoutedEventArgs e)
+    {
+        if (Selected is not { } project) return;
+
+        if (AppStore.OpenInVisualStudio(AppStore.ResolveFolder(project.Path))) return;
+
+        _tray.ShowResult("打开失败",
+            $"「{project.Name}」没找到解决方案（.sln / .slnx），也没有 .csproj", ok: false);
+    }
 
     /// <summary>右键「用 VS Code 打开」：拿项目目录调 code 命令（事件处理器）。</summary>
     /// <param name="sender">事件源（这里用不到）。</param>

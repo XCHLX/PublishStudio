@@ -177,6 +177,66 @@ vite v5.0.11 building for production...
 
   
 
+## 本地打包
+
+不依赖 tag、不依赖 CI，在自己机器上出一份可以直接发出去的包：
+
+```powershell
+cd E:\Code\PublishStudio
+powershell -ExecutionPolicy Bypass -File .\build-release.ps1 -Flavor All
+```
+
+`-Flavor All` 同时出自包含版和框架依赖版两个 zip。只想要自包含版就省掉 `-Flavor`（默认值就是它）。
+
+### 产物在哪
+
+| 形态 | 展开目录 | zip |
+|---|---|---|
+| 自包含（默认） | `dist\` 单文件 exe | `release\PublishStudio-<版本>-win-x64.zip`（约 59 MB） |
+| 框架依赖 | `dist-fd\` exe + `WebView2Loader.dll` | `release\PublishStudio-<版本>-win-x64-fd.zip`（约 1 MB） |
+
+单文件 / 自包含参数**没有写进 csproj**，临时在发布命令里传。写进去会让日常 `dotnet build` 和 F5 调试也变成 RID 专用构建、还得先有 runtime pack。
+
+`dist\` 和 `dist-fd\` 每次构建前会被清空重建；`release\` 只增不删，旧版本的 zip 会一直留着，清理时按版本号删即可。
+
+### 参数
+
+| 参数 | 默认值 | 作用 |
+|---|---|---|
+| `-Version` | 读 csproj 的 `<InformationalVersion>` | 决定 zip / setup 的文件名和「关于」窗口显示的版本 |
+| `-Runtime` | `win-x64` | 目标 RID。WPF 只跑 Windows，一般不用改 |
+| `-Flavor` | `SelfContained` | `SelfContained` / `FrameworkDependent` / `All` |
+| `-NoZip` | 关 | 只出展开目录，不压 zip |
+
+```powershell
+# 只出框架依赖版
+powershell -ExecutionPolicy Bypass -File .\build-release.ps1 -Flavor FrameworkDependent
+
+# 只要目录，不要 zip
+powershell -ExecutionPolicy Bypass -File .\build-release.ps1 -Flavor All -NoZip
+
+# 临时指定版本号（不改 csproj，只影响文件名和 exe 里的版本）
+powershell -ExecutionPolicy Bypass -File .\build-release.ps1 -Version 0.0.8
+```
+
+`-Version` 只改产物名和 exe 里的版本号，**不会动 csproj**。要让源码和包版本一致，用下面的 `release.ps1`，别手传这个参数。
+
+### 打不出安装包
+
+`setup.exe` 由 `deploy\PublishStudio.iss` + Inno Setup 6 编译，本机没装就出不来，只在 CI 上构建（构建机预装）。本地想预览安装包，装个 Inno Setup 6 然后：
+
+```powershell
+iscc /DMyAppVersion=0.0.8 deploy\PublishStudio.iss
+```
+
+### 只想跑起来看效果
+
+```powershell
+dotnet run --project PublishStudio.csproj
+```
+
+F5 调试也是这条路，都不产生 `dist\` 和 zip。
+
 ## 发版（维护 Release）
 
 一条命令搞定，**版本号和 tag 在同一次提交里对齐**：

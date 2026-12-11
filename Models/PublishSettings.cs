@@ -48,6 +48,12 @@ public class PublishSettings
     /// <summary>上次的排序方向：false 升序，true 降序。</summary>
     public bool SortDescending { get; set; }
 
+    /// <summary>
+    /// 任务结束（成功 / 失败 / 取消）时是否播放提示音。默认开启。
+    /// 老版本的 settings.json 里没有这个字段，反序列化时保留这里的默认值 true，所以升级后照样会响。
+    /// </summary>
+    public bool PlaySoundOnFinish { get; set; } = true;
+
     // ---------- 主窗口位置与大小（0 表示还没存过） ----------
 
     /// <summary>主窗口左边界。</summary>
@@ -78,6 +84,7 @@ public class PublishSettings
         DoubleClickAction = DoubleClickAction,
         SortColumn = SortColumn,
         SortDescending = SortDescending,
+        PlaySoundOnFinish = PlaySoundOnFinish,
         WindowLeft = WindowLeft,
         WindowTop = WindowTop,
         WindowWidth = WindowWidth,
@@ -98,6 +105,7 @@ public class PublishSettings
         DoubleClickAction = other.DoubleClickAction;
         SortColumn = other.SortColumn;
         SortDescending = other.SortDescending;
+        PlaySoundOnFinish = other.PlaySoundOnFinish;
         WindowLeft = other.WindowLeft;
         WindowTop = other.WindowTop;
         WindowWidth = other.WindowWidth;

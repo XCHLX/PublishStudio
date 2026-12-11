@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using PublishStudio.Models;
@@ -171,11 +172,17 @@ public sealed class AppStore
         }
     }
 
-    /// <summary>用 VS Code 打开项目目录。没装 VS Code 时静默失败。</summary>
+    /// <summary>
+    /// 用 VS Code 打开项目目录；已经有窗口开着这个目录就最大化前置，不再新开一个。
+    /// 没装 VS Code 时静默失败。
+    /// </summary>
     /// <param name="folder">要打开的项目目录；不存在就不动作。</param>
     public static void OpenInVsCode(string folder)
     {
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return;
+
+        if (TryActivateVsCode(folder)) return;
+
         try
         {
             Process.Start(new ProcessStartInfo { FileName = "code", Arguments = $"\"{folder}\"", UseShellExecute = true });
@@ -184,5 +191,206 @@ public sealed class AppStore
         {
             // 没装 code 命令就忽略。
         }
+    }
+
+    /// <summary>
+    /// 用 Visual Studio 打开项目所属的解决方案：从项目目录往上最多找 6 层，取最近的 <c>.sln</c> / <c>.slnx</c>；
+    /// 一个都没有就退而打开项目目录里的 <c>.csproj</c>，再没有就返回 false，由调用方提示。
+    /// </summary>
+    /// <param name="folder">项目目录；不存在直接返回 false。</param>
+    /// <returns>成功拉起了 Visual Studio 返回 true。</returns>
+    public static bool OpenInVisualStudio(string folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return false;
+
+        var target = FindSolution(folder) ?? FindProjectFile(folder);
+        if (target is null) return false;
+
+        // 已经开着就别开第二个：VS 标题是「解决方案名 - Microsoft Visual Studio」，按它匹配。
+        if (TryActivateOpenSolution(target)) return true;
+
+        try
+        {
+            var devenv = FindDevEnv();
+
+            // 找得到 devenv.exe 就直接拉它，免得 .sln 关联被 Rider / VS Code 抢走；
+            // 找不到就走文件关联，让系统决定。
+            Process.Start(devenv is null
+                ? new ProcessStartInfo { FileName = target, UseShellExecute = true }
+                : new ProcessStartInfo { FileName = devenv, Arguments = $"\"{target}\"", UseShellExecute = true });
+
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 看有没有 devenv 实例已经打开了这个解决方案文件：遍历 devenv 进程，
+    /// 主窗口标题里同时出现「解决方案名」和「Visual Studio」就算命中，然后最大化前置。
+    /// 标题里带的是解决方案名（不带扩展名），所以同名解决方案理论上会误判——优先挑标题以
+    /// 「名字 - 」开头的那个；正常项目名足够唯一，不值得为此上 ROT / DTE。
+    /// </summary>
+    /// <param name="target">解决方案或项目文件路径。</param>
+    /// <returns>找到并激活了返回 true；没找到返回 false。</returns>
+    private static bool TryActivateOpenSolution(string target)
+        => ActivateWindow(FindWindowByTitle(
+            "devenv", System.IO.Path.GetFileNameWithoutExtension(target), "Visual Studio"));
+
+    /// <summary>
+    /// 看有没有 VS Code 窗口已经打开了这个项目目录（标题形如「文件 - 目录名 - Visual Studio Code」），
+    /// 有就最大化前置，不再新开一个空窗口。
+    /// </summary>
+    /// <param name="folder">项目目录。</param>
+    /// <returns>找到并激活了返回 true；没找到返回 false。</returns>
+    private static bool TryActivateVsCode(string folder)
+    {
+        var name = new DirectoryInfo(folder).Name;
+        if (string.IsNullOrWhiteSpace(name)) return false;
+
+        return ActivateWindow(FindWindowByTitle("Code", name, "Visual Studio Code"));
+    }
+
+    /// <summary>
+    /// 在指定进程里找主窗口标题同时含「项目名」和「产品名」的那个，返回它的窗口句柄。
+    /// 标题里还可能带当前文件名，所以优先挑「名字 - 」开头或「 - 名字 - 」在中间的，
+    /// 避免短目录名（如 <c>App</c>）命中 <c>MyApp</c>。
+    /// 注意 VS Code 的 GPU / 渲染子进程也叫 Code.exe，但它们没有主窗口标题，会被过滤掉。
+    /// </summary>
+    /// <param name="processName">进程名，如 <c>devenv</c> / <c>Code</c>。</param>
+    /// <param name="name">解决方案名或目录名。</param>
+    /// <param name="product">标题里的产品名，如 <c>Visual Studio Code</c>。</param>
+    /// <returns>窗口句柄；没找到返回 <see cref="IntPtr.Zero"/>。</returns>
+    private static IntPtr FindWindowByTitle(string processName, string name, string product)
+    {
+        var window = Process.GetProcessesByName(processName)
+            .Select(p => new { Process = p, Title = p.MainWindowTitle })
+            .Where(x => !string.IsNullOrWhiteSpace(x.Title)
+                        && x.Title.Contains(name, StringComparison.OrdinalIgnoreCase)
+                        && x.Title.Contains(product, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(x => x.Title.StartsWith(name + " - ", StringComparison.OrdinalIgnoreCase)
+                                    || x.Title.Contains(" - " + name + " - ", StringComparison.OrdinalIgnoreCase))
+            .FirstOrDefault();
+
+        if (window is null) return IntPtr.Zero;
+
+        var handle = window.Process.MainWindowHandle;
+        window.Process.Dispose();
+        return handle;
+    }
+
+    /// <summary>
+    /// 把窗口最大化并抢到前台。最小化的会恢复再最大化；本来就最大化的保持最大化。
+    /// <c>SetForegroundWindow</c> 被系统挡回来时，把本线程临时挂到当前前台线程上再试一次。
+    /// </summary>
+    /// <param name="handle">目标窗口句柄。</param>
+    /// <returns>成功激活返回 true；句柄无效或抢不到前台返回 false。</returns>
+    private static bool ActivateWindow(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero) return false;
+
+        // 别用 SW_RESTORE(9)——那会把最大化的窗口退回成普通大小，看着像被压小了。
+        ShowWindow(handle, SwShowMaximized);
+        if (SetForegroundWindow(handle)) return true;
+
+        var foregroundThread = GetWindowThreadProcessId(GetForegroundWindow(), out _);
+        var currentThread = GetCurrentThreadId();
+
+        if (foregroundThread == 0 || foregroundThread == currentThread) return false;
+
+        AttachThreadInput(currentThread, foregroundThread, true);
+        var ok = SetForegroundWindow(handle);
+        AttachThreadInput(currentThread, foregroundThread, false);
+        return ok;
+    }
+
+    /// <summary>
+    /// <c>ShowWindow</c> 的显示参数：最大化并激活。最小化的窗口会先还原再最大化；
+    /// 本来就最大化的窗口保持最大化。不要用 SW_RESTORE(9)——它会把最大化取消成普通大小。
+    /// </summary>
+    private const int SwShowMaximized = 3;
+
+    /// <summary>把窗口放到前台。</summary>
+    /// <param name="hWnd">目标窗口句柄。</param>
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    /// <summary>显示 / 还原 / 激活一个窗口。</summary>
+    /// <param name="hWnd">目标窗口句柄。</param>
+    /// <param name="nCmdShow">显示方式，这里只用 <see cref="SwShowMaximized"/>。</param>
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    /// <summary>取当前前台窗口句柄。</summary>
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    /// <summary>取某个窗口所属的线程 Id。</summary>
+    /// <param name="hWnd">窗口句柄。</param>
+    /// <param name="processId">接收进程 Id（这里用不到）。</param>
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+    /// <summary>把两条线程的输入队列临时绑在一起，绕开前台窗口的抢占限制。</summary>
+    /// <param name="idAttach">要挂上去的线程。</param>
+    /// <param name="idAttachTo">被挂的线程。</param>
+    /// <param name="attach">true 绑定，false 解绑。</param>
+    [DllImport("user32.dll")]
+    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
+
+    /// <summary>取当前线程 Id（kernel32）。</summary>
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    /// <summary>从项目目录往上逐层找最近的解决方案文件。</summary>
+    /// <param name="folder">起始目录。</param>
+    /// <returns>解决方案的完整路径；找不到返回 null。</returns>
+    private static string? FindSolution(string folder)
+    {
+        var dir = new DirectoryInfo(folder);
+        for (var depth = 0; dir is not null && depth < 6; depth++, dir = dir.Parent)
+        {
+            var solution = dir.EnumerateFiles("*.sln").Concat(dir.EnumerateFiles("*.slnx"))
+                .OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault();
+
+            if (solution is not null) return solution.FullName;
+        }
+
+        return null;
+    }
+
+    /// <summary>在项目目录里找第一个 .csproj（没有解决方案时的退路）。</summary>
+    /// <param name="folder">项目目录。</param>
+    /// <returns>项目文件的完整路径；找不到返回 null。</returns>
+    private static string? FindProjectFile(string folder)
+        => new DirectoryInfo(folder).EnumerateFiles("*.csproj")
+            .OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault()?.FullName;
+
+    /// <summary>
+    /// 找 devenv.exe：扫 <c>%ProgramFiles%\Microsoft Visual Studio\版本\版本号\Common7\IDE\devenv.exe</c>，
+    /// 版本号目录名倒序（2022 排在 2019 前面）。没装 Visual Studio 返回 null。
+    /// </summary>
+    /// <returns>devenv.exe 的完整路径；找不到返回 null。</returns>
+    private static string? FindDevEnv()
+    {
+        foreach (var root in new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 })
+        {
+            var vsDir = System.IO.Path.Combine(Environment.GetFolderPath(root), "Microsoft Visual Studio");
+            if (!Directory.Exists(vsDir)) continue;
+
+            var found = Directory.EnumerateDirectories(vsDir)
+                .OrderByDescending(d => System.IO.Path.GetFileName(d), StringComparer.OrdinalIgnoreCase)
+                .SelectMany(version => Directory.EnumerateDirectories(version))
+                .Select(edition => System.IO.Path.Combine(edition, "Common7", "IDE", "devenv.exe"))
+                .FirstOrDefault(File.Exists);
+
+            if (found is not null) return found;
+        }
+
+        return null;
     }
 }
