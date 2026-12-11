@@ -93,8 +93,13 @@
 
                 <CheckBox x:Name="SoundBox" Content="任务结束时播放提示音" FontSize="13"
                           VerticalContentAlignment="Center" Margin="0,0,0,4" />
-                <TextBlock Style="{StaticResource HintText}"
+                <TextBlock Style="{StaticResource HintText}" Margin="0,0,0,14"
                            Text="编译、发布、git pull 结束（成功或失败）时在右下角提示并响一声；取消勾选就完全静默。默认开启。" />
+
+                <CheckBox x:Name="UpdateBox" Content="启动时检查新版本" FontSize="13"
+                          VerticalContentAlignment="Center" Margin="0,0,0,4" />
+                <TextBlock Style="{StaticResource HintText}"
+                           Text="程序启动后查一次 GitHub 上的最新版本，有新版本就在右下角弹气泡，点气泡打开下载页。查不到（断网、限流）静默跳过，不打扰。默认开启。" />
 
             </StackPanel>
         </ScrollViewer>

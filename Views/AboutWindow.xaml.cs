@@ -70,20 +70,11 @@ public partial class AboutWindow : Window
     }
 
     /// <summary>
-    /// 取版本号的显示文本：读程序集里的 InformationalVersion，去掉可能被追加的「+提交哈希」。
-    /// 读不到时退回 csproj 里的初始值，保证界面上永远有版本号。
+    /// 取版本号的显示文本（不含前缀 V）。实现放在 <see cref="UpdateChecker.CurrentVersion"/>，
+    /// 主窗口的启动检查也用同一个，免得两处解析规则不一致。
     /// </summary>
-    /// <returns>形如 <c>0.4.0</c> 的版本文本（不含前缀 V）。</returns>
-    private static string AppVersion()
-    {
-        var raw = typeof(AboutWindow).Assembly
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-
-        if (string.IsNullOrWhiteSpace(raw)) return "0.0.0";
-
-        var plus = raw.IndexOf('+');
-        return plus > 0 ? raw[..plus] : raw;
-    }
+    /// <returns>形如 <c>0.4.0</c> 的版本文本。</returns>
+    private static string AppVersion() => UpdateChecker.CurrentVersion;
 
     /// <summary>
     /// 查询 GitHub 上的最新版本并更新底部状态行。检查期间禁用按钮，避免连点发出多个请求。

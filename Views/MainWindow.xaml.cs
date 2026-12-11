@@ -66,6 +66,9 @@ public partial class MainWindow : Window
         InitializeComponent();
         _store = store;
 
+        // 右下角常驻提示后面跟当前版本号，反馈问题时一眼能报到具体版本。
+        FooterHintText.Text = $"关闭窗口会最小化到托盘，从托盘菜单退出 · V{UpdateChecker.CurrentVersion}";
+
         TypeFilter.ItemsSource = new List<string> { "全部" }.Concat(ProjectTypes.All).ToList();
         TypeFilter.SelectedIndex = 0;
 
@@ -109,6 +112,35 @@ public partial class MainWindow : Window
 
         // 默认选中第一行，省得用户先点一下才能用右键菜单。
         if (ProjectList.Items.Count > 0) ProjectList.SelectedIndex = 0;
+    }
+
+    /// <summary>
+    /// 窗口显示后查一次有没有新版本，有就在右下角弹气泡（点气泡去下载）。
+    /// 先等 3 秒再查：启动瞬间要读配置、排队列，别和它们抢时间；
+    /// 查不到（断网、GitHub 限流、被中间设备改写）就当没事，不提示也不报错。
+    /// </summary>
+    /// <param name="sender">事件源（这里用不到）。</param>
+    /// <param name="e">事件参数（这里用不到）。</param>
+    private async void Window_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (!_store.Settings.CheckUpdateOnStartup) return;
+
+        try
+        {
+            // 给窗口一点时间画完，也让人先看到主界面；这期间程序正在退出就不查了。
+            await Task.Delay(TimeSpan.FromSeconds(3));
+            if (_reallyExit) return;
+
+            var result = await UpdateChecker.CheckAsync(UpdateChecker.CurrentVersion);
+            if (result is not { HasUpdate: true } || _reallyExit) return;
+
+            _tray.ShowUpdate(result.Latest, result.ReleaseUrl);
+        }
+        catch (Exception ex)
+        {
+            // async void 里漏出去的异常会直接崩掉整个程序，这里必须收口。
+            System.Diagnostics.Debug.WriteLine($"[MainWindow] 启动检查更新失败: {ex.Message}");
+        }
     }
 
     // ==================== 窗口位置 ====================

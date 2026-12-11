@@ -54,6 +54,12 @@ public class PublishSettings
     /// </summary>
     public bool PlaySoundOnFinish { get; set; } = true;
 
+    /// <summary>
+    /// 启动后是否自动查一次有没有新版本（查到就在右下角弹气泡）。默认开启。
+    /// 老版本的 settings.json 里没有这个字段，反序列化时保留默认值 true，升级后照样会查。
+    /// </summary>
+    public bool CheckUpdateOnStartup { get; set; } = true;
+
     // ---------- 主窗口位置与大小（0 表示还没存过） ----------
 
     /// <summary>主窗口左边界。</summary>
@@ -85,6 +91,7 @@ public class PublishSettings
         SortColumn = SortColumn,
         SortDescending = SortDescending,
         PlaySoundOnFinish = PlaySoundOnFinish,
+        CheckUpdateOnStartup = CheckUpdateOnStartup,
         WindowLeft = WindowLeft,
         WindowTop = WindowTop,
         WindowWidth = WindowWidth,
@@ -106,6 +113,7 @@ public class PublishSettings
         SortColumn = other.SortColumn;
         SortDescending = other.SortDescending;
         PlaySoundOnFinish = other.PlaySoundOnFinish;
+        CheckUpdateOnStartup = other.CheckUpdateOnStartup;
         WindowLeft = other.WindowLeft;
         WindowTop = other.WindowTop;
         WindowWidth = other.WindowWidth;

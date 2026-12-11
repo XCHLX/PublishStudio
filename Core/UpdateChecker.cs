@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net.Http;
+using System.Reflection;
 using System.Text.Json;
 
 namespace PublishStudio.Core;
@@ -19,6 +20,25 @@ public static class UpdateChecker
 
     /// <summary>发布列表页。没查到具体版本时，点「关于」里的版本号就打开这里。</summary>
     public const string ReleasesUrl = "https://github.com/XCHLX/PublishStudio/releases";
+
+    /// <summary>
+    /// 当前运行版本号：读程序集里的 InformationalVersion，去掉可能被追加的「+提交哈希」。
+    /// 读不到时给 <c>0.0.0</c>。
+    /// </summary>
+    public static string CurrentVersion
+    {
+        get
+        {
+            var raw = typeof(UpdateChecker).Assembly
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+                ?.InformationalVersion;
+
+            if (string.IsNullOrWhiteSpace(raw)) return "0.0.0";
+
+            var plus = raw.IndexOf('+');
+            return plus > 0 ? raw[..plus] : raw;
+        }
+    }
 
     /// <summary>共享 HttpClient（静态复用，避免反复建连接）。8 秒够慢网，又不至于让按钮转太久。</summary>
     private static readonly HttpClient Http = CreateClient();

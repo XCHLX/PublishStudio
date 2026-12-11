@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.Windows.Forms;
 using PublishStudio.Models;
@@ -55,6 +56,9 @@ public sealed class TrayManager : IDisposable
     private readonly Icon _icon;
     private ContextMenuStrip? _menu;
 
+    /// <summary>当前这条气泡点开要跳的地址（只有「发现新版本」气泡会填，其它气泡清空）。</summary>
+    private string _balloonUrl = "";
+
     /// <summary>双击托盘图标，或菜单「显示主窗口」。</summary>
     public event Action? ShowWindowRequested;
 
@@ -81,15 +85,51 @@ public sealed class TrayManager : IDisposable
             Visible = true,
         };
         _notifyIcon.DoubleClick += (_, _) => ShowWindowRequested?.Invoke();
+        _notifyIcon.BalloonTipClicked += (_, _) => OpenBalloonUrl();
     }
 
     /// <summary>第一次最小化到托盘时给个气泡提示，免得用户以为程序退出了。</summary>
     public void ShowHiddenHint()
     {
+        _balloonUrl = "";
         _notifyIcon.BalloonTipTitle = "发布工具仍在运行";
         _notifyIcon.BalloonTipText = "程序已最小化到托盘，双击图标可重新打开。";
         _notifyIcon.BalloonTipIcon = ToolTipIcon.Info;
         _notifyIcon.ShowBalloonTip(3000);
+    }
+
+    /// <summary>
+    /// 启动时查到新版本：右下角弹一个可点击的气泡，点开就去 GitHub 发布页。
+    /// 只提示、不下载——真正的替换流程后续再做。
+    /// </summary>
+    /// <param name="latest">线上最新版本号，不带前缀 V。</param>
+    /// <param name="url">该版本的发布页地址。</param>
+    public void ShowUpdate(string latest, string url)
+    {
+        _balloonUrl = url;
+        _notifyIcon.BalloonTipTitle = $"发现新版本 V{latest}";
+        _notifyIcon.BalloonTipText = "点这个气泡打开下载页；也可以在「关于」里查看。";
+        _notifyIcon.BalloonTipIcon = ToolTipIcon.Info;
+
+        // 给足 15 秒，启动时人可能正忙着，太快消失就白提示了。
+        _notifyIcon.ShowBalloonTip(15000);
+    }
+
+    /// <summary>气泡被点开：有地址就交给系统打开，没有就什么都不做（普通结果提示气泡）。</summary>
+    private void OpenBalloonUrl()
+    {
+        var url = _balloonUrl;
+        if (url.Length == 0) return;
+
+        _balloonUrl = "";
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+        }
+        catch
+        {
+            // 打开失败就静默，用户还能从「关于」里点版本号再试。
+        }
     }
 
     /// <summary>
@@ -101,6 +141,8 @@ public sealed class TrayManager : IDisposable
     /// <param name="ok">成功用信息图标，失败用错误图标。</param>
     public void ShowResult(string title, string text, bool ok)
     {
+        // 结果气泡不跳转，顺手把上一条新版本气泡的地址清掉，免得点错还去开网页。
+        _balloonUrl = "";
         _notifyIcon.BalloonTipTitle = title;
         _notifyIcon.BalloonTipText = text;
         _notifyIcon.BalloonTipIcon = ok ? ToolTipIcon.Info : ToolTipIcon.Error;

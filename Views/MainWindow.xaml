@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="发布工具" Height="500" Width="900" MinHeight="500" MinWidth="800"
         WindowStartupLocation="CenterScreen" FontFamily="Microsoft YaHei UI" Background="White"
+        Loaded="Window_Loaded"
         PreviewKeyDown="Window_PreviewKeyDown">
 
     <!-- 任务栏进度条：跑编译 / 发布时显示整体进度，失败留红色，全部结束自动清掉 -->
@@ -203,7 +204,7 @@
             <Grid Margin="20,0">
                 <TextBlock x:Name="StatusBarText" FontSize="11.5" Foreground="{StaticResource MutedBrush}"
                            VerticalAlignment="Center" />
-                <TextBlock Text="关闭窗口会最小化到托盘，从托盘菜单退出" FontSize="11.5"
+                <TextBlock x:Name="FooterHintText" FontSize="11.5"
                            Foreground="{StaticResource MutedBrush}"
                            HorizontalAlignment="Right" VerticalAlignment="Center" />
             </Grid>
